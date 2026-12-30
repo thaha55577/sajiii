@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Eye,
@@ -12,6 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { audioPlayer } from '../services/audioPlayer';
 import {
   ASCII_STYLE_META,
   type Artwork,
@@ -44,8 +45,7 @@ export function UserPortal({ role, onSwitchToAdmin, onLogout }: UserPortalProps)
   // ALWAYS play the fullscreen heart-fall + "SORRY SAJII MAA" BEFORE the eyes start forming!
   const [showSorryIntro, setShowSorryIntro] = useState(role === 'user');
   const [eyesRevealKey, setEyesRevealKey] = useState(0);
-  const [audioPlaying, setAudioPlaying] = useState(false);
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const [audioPlaying, setAudioPlaying] = useState(() => audioPlayer.isPlaying());
 
   const loadGallery = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -70,27 +70,23 @@ export function UserPortal({ role, onSwitchToAdmin, onLogout }: UserPortalProps)
     loadGallery();
   }, [loadGallery]);
 
-  // Auto-play background audio uploaded by admin right as user enters (including during heart fall!)
+  // Keep Sound On/Off button synced with persistent singleton audio player
+  useEffect(() => audioPlayer.subscribe(setAudioPlaying), []);
+
+  // Load & play background audio automatically using the login-unlocked audio element
   const audioUrl =
     settings.backgroundAudioEnabled !== false ? settings.backgroundAudioUrl || '' : '';
 
   useEffect(() => {
-    const el = audioRef.current;
-    if (!el || !audioUrl) return;
-    el.volume = Math.max(0, Math.min(1, settings.backgroundAudioVolume ?? 0.7));
-    el.loop = settings.backgroundAudioLoop !== false;
+    if (!audioUrl) return;
+    audioPlayer.loadAndPlay(audioUrl, {
+      volume: settings.backgroundAudioVolume ?? 0.7,
+      loop: settings.backgroundAudioLoop !== false,
+      autoPlay: true,
+    });
 
-    const tryPlay = () => {
-      el.play()
-        .then(() => setAudioPlaying(true))
-        .catch(() => setAudioPlaying(false));
-    };
-
-    tryPlay();
-
-    // If browser requires an extra tap (e.g. direct page reload), unlock instantly on first gesture
     const onGesture = () => {
-      if (el.paused) tryPlay();
+      audioPlayer.retryIfWanted();
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('keydown', onGesture);
     };
@@ -103,16 +99,7 @@ export function UserPortal({ role, onSwitchToAdmin, onLogout }: UserPortalProps)
   }, [audioUrl, settings.backgroundAudioVolume, settings.backgroundAudioLoop]);
 
   const toggleAudio = () => {
-    const el = audioRef.current;
-    if (!el || !audioUrl) return;
-    if (el.paused) {
-      el.play()
-        .then(() => setAudioPlaying(true))
-        .catch(() => setAudioPlaying(false));
-    } else {
-      el.pause();
-      setAudioPlaying(false);
-    }
+    audioPlayer.toggle();
   };
 
   const activeArtwork =
@@ -122,7 +109,7 @@ export function UserPortal({ role, onSwitchToAdmin, onLogout }: UserPortalProps)
     <div className="min-h-dvh bg-[#050508] studio-backdrop text-zinc-100">
       <div className="fine-grid pointer-events-none fixed inset-0 opacity-25" />
 
-      {/* Floating Sound Unlock Pill if browser blocked autoplay */}
+      {/* Floating Sound Unlock Pill only if browser blocked autoplay on direct reload */}
       {audioUrl && !audioPlaying && (
         <button
           type="button"
@@ -132,19 +119,6 @@ export function UserPortal({ role, onSwitchToAdmin, onLogout }: UserPortalProps)
           <Volume2 className="h-4 w-4 text-pink-200" />
           <span>Tap to play music</span>
         </button>
-      )}
-
-      {/* Persistent background audio playing smoothly through heart fall & gallery */}
-      {audioUrl && (
-        <audio
-          ref={audioRef}
-          src={audioUrl}
-          preload="auto"
-          loop={settings.backgroundAudioLoop !== false}
-          onPlay={() => setAudioPlaying(true)}
-          onPause={() => setAudioPlaying(false)}
-          className="hidden"
-        />
       )}
 
       {/* Fullscreen Heart Fall + "SORRY SAJII MAA" strictly BEFORE the eyes appear */}

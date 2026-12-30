@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import { api } from './services/api';
+import { audioPlayer } from './services/audioPlayer';
 import { subscribeAuthState } from './services/firebaseAuth';
 import type { AppStatus, PortalRole } from './types/artwork';
 import { AsciiLoadingScreen } from './components/AsciiLoadingScreen';
@@ -35,12 +36,28 @@ function AppShell() {
   const handleAuthenticated = useCallback(
     (nextRole: PortalRole) => {
       setRole(nextRole);
+      if (nextRole === 'user') {
+        // Start fetching & playing the song IMMEDIATELY after login (right as heart fall begins!)
+        api
+          .getSettings()
+          .then(({ settings }) => {
+            if (settings.backgroundAudioEnabled !== false && settings.backgroundAudioUrl) {
+              audioPlayer.loadAndPlay(settings.backgroundAudioUrl, {
+                volume: settings.backgroundAudioVolume ?? 0.7,
+                loop: settings.backgroundAudioLoop !== false,
+                autoPlay: true,
+              });
+            }
+          })
+          .catch(() => undefined);
+      }
       navigate(nextRole === 'admin' ? '/admin' : '/gallery', { replace: true });
     },
     [navigate]
   );
 
   const handleLogout = useCallback(async () => {
+    audioPlayer.stop();
     await api.logout().catch(() => undefined);
     setRole(null);
     navigate('/', { replace: true });

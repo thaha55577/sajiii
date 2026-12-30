@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight, Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
+import { audioPlayer } from '../services/audioPlayer';
 import type { PortalRole } from '../types/artwork';
 import { DigitalHeartCanvas } from '../components/DigitalHeartCanvas';
 
@@ -32,6 +33,9 @@ export function PortalLogin({
     }
     setLoading(true);
     setError(null);
+    // Unlock audio synchronously INSIDE the login button click gesture (before any await!)
+    // so Chrome/Safari/iOS let the song start automatically the instant login completes!
+    audioPlayer.unlockOnGesture();
     try {
       // Single unified login box: server verifies against both salted scrypt hashes
       // and routes automatically to Admin Studio or User Gallery!
