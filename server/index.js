@@ -57,6 +57,7 @@ const AI_ANIMATION_API_KEY = (process.env.AI_ANIMATION_API_KEY || '').trim();
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 // Basic security headers
 app.use((req, res, next) => {
@@ -580,8 +581,8 @@ app.post('/api/animate/ai', requireAdmin, async (req, res) => {
   }
 });
 
-// Serve built production frontend
-if (fs.existsSync(DIST_DIR)) {
+// Serve built production frontend (local/self-hosted Node)
+if (!process.env.VERCEL && fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api/') || req.path.startsWith('/media/')) {
@@ -596,8 +597,12 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Internal server error.' });
 });
 
-app.listen(PORT, () => {
-  console.log(`\n  SAJIIII API running at http://localhost:${PORT}`);
-  console.log(`  Auth mode: salted scrypt + HttpOnly HMAC session cookie`);
-  console.log(`  AI animation API: ${AI_ANIMATION_API_URL ? 'configured' : 'local ASCII engine fallback'}\n`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`\n  SAJIIII API running at http://localhost:${PORT}`);
+    console.log(`  Auth mode: salted scrypt + HttpOnly HMAC session cookie`);
+    console.log(`  AI animation API: ${AI_ANIMATION_API_URL ? 'configured' : 'local ASCII engine fallback'}\n`);
+  });
+}
+
+export default app;
