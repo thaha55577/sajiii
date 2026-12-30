@@ -236,7 +236,15 @@ export function ArtworkCreator({
         });
       }
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof Error ? err.message : 'Upload failed.' });
+      setFeedback({
+        type: 'err',
+        msg:
+          err instanceof Error && err.message.toLowerCase().includes('permission')
+            ? `${err.message} — Publish the updated firestore.rules in Firebase Console → Firestore Database → Rules.`
+            : err instanceof Error
+              ? err.message
+              : 'Upload failed.',
+      });
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';

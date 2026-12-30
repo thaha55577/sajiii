@@ -105,6 +105,7 @@ export function AdminDashboard({
   const [toast, setToast] = useState<string | null>(null);
 
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [uploadMsg, setUploadMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [batchProcessing, setBatchProcessing] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -199,12 +200,20 @@ export function AdminDashboard({
   const processUploadFiles = async (files: File[]) => {
     if (files.length === 0) return;
     setUploadingPhotos(true);
+    setUploadMsg(null);
     try {
       const res = await api.uploadFiles(files);
       await refreshAll();
-      showToast(`Uploaded ${res.files.length} ${res.files.length === 1 ? 'photo' : 'photos'}.`);
+      const msg = `Uploaded ${res.files.length} ${res.files.length === 1 ? 'photo' : 'photos'}!`;
+      setUploadMsg({ type: 'ok', text: msg });
+      showToast(msg);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Upload failed.');
+      const raw = err instanceof Error ? err.message : 'Upload failed.';
+      const msg = raw.toLowerCase().includes('permission')
+        ? `${raw} — Publish the updated firestore.rules in Firebase Console → Firestore Database → Rules.`
+        : raw;
+      setUploadMsg({ type: 'err', text: msg });
+      showToast(msg);
     } finally {
       setUploadingPhotos(false);
     }
@@ -634,7 +643,7 @@ export function AdminDashboard({
                   Drop 1, 5, 10 or more photographs here
                 </h3>
                 <p className="mt-1.5 text-xs text-zinc-400">
-                  JPEG, PNG, WEBP, GIF — validated server-side up to 10 MB per image.
+                  JPEG, PNG, WEBP, GIF — stored securely in Cloud Firestore (up to 20 MB each).
                 </p>
                 <input
                   ref={uploadInputRef}
@@ -645,6 +654,19 @@ export function AdminDashboard({
                   className="sr-only"
                 />
               </div>
+
+              {uploadMsg && (
+                <div
+                  role={uploadMsg.type === 'err' ? 'alert' : 'status'}
+                  className={`rounded-2xl border px-4 py-3 text-xs leading-relaxed ${
+                    uploadMsg.type === 'ok'
+                      ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-200'
+                      : 'border-rose-500/40 bg-rose-500/12 text-rose-200'
+                  }`}
+                >
+                  {uploadMsg.text}
+                </div>
+              )}
 
               {photos.length > 0 && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
