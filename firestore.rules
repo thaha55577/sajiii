@@ -68,12 +68,29 @@ rules_version = '2';
 // Access: Admin read/create/update/delete only (strictly denied for 'user' and unauthenticated).
 // Fields:
 //   - id: string (optional, immutable once set, must equal photoId)
-//   - url: string (required, 1..2000 chars; https://, http://, or relative /path)
+//   - url: string (required, 1..2000 chars; https://, http://, relative /path, or fbmedia://<id>)
 //   - filename: string (required, 1..200 chars; safe filename without path separators or `..`)
 //   - originalName: string (required, 0..160 chars)
 //   - size: number (required, 0..52428800 bytes — 50 MiB limit)
 //   - mimeType: string (required, 1..100 chars; valid `type/subtype` format)
 //   - uploadedAt: timestamp or ISO 8601 string (required, immutable on update)
+//
+// Collection: media/{mediaId}
+// Document ID: Non-empty string (1..128 chars)
+// Access: Admin create/update/delete; authenticated Admin & User read-only (chunked Spark-plan media).
+// Fields:
+//   - id: string (required, immutable, must equal mediaId)
+//   - mimeType: string (required, allowlisted image/video/audio MIME)
+//   - originalName: string (required, 0..160 chars)
+//   - totalBytes: int (required, 1..20971520 bytes — 20 MiB limit)
+//   - chunkCount: int (required, 1..45)
+//   - createdAt: timestamp or ISO 8601 string (required, immutable on update)
+//
+// Subcollection: media/{mediaId}/chunks/{chunkId}
+// Access: Admin create/update/delete; authenticated Admin & User read-only.
+// Fields:
+//   - index: int (required, 0..44, immutable)
+//   - data: string (required, 1..700000 chars base64 chunk)
 //
 // Collection: auditLogs/{logId}
 // Access: Admin read only. No client writes (written strictly via Admin SDK / Cloud Functions).
@@ -174,7 +191,7 @@ service cloud.firestore {
       return !(field in data) || isValidDateOrTimestamp(data[field]);
     }
 
-    // Validate image URL field: empty string, http(s) URL, or single-slash relative path
+    // Validate image URL field: empty string, http(s) URL, single-slash relative path, or fbmedia://<id>
     // Blocks dangerous schemes (javascript:, vbscript:, data:) and protocol-relative // URLs
     function isValidImageUrlOrEmpty(url) {
       return url is string &&
@@ -183,7 +200,8 @@ service cloud.firestore {
                url.size() == 0 ||
                url.matches("^https://.*") ||
                url.matches("^http://.*") ||
-               url.matches("^/[^/].*")
+               url.matches("^/[^/].*") ||
+               url.matches("^fbmedia://[a-zA-Z0-9_-]{1,128}$")
              );
     }
 
@@ -341,6 +359,44 @@ service cloud.firestore {
              isValidDateOrTimestamp(data.uploadedAt);
     }
 
+    function isValidMediaMeta(data, mediaId) {
+      let allowedFields = ['id', 'mimeType', 'originalName', 'totalBytes', 'chunkCount', 'createdAt'];
+      return mediaId.size() >= 1 &&
+             mediaId.size() <= 128 &&
+             data.keys().hasOnly(allowedFields) &&
+             data.keys().hasAll(allowedFields) &&
+             data.id is string &&
+             data.id == mediaId &&
+             data.mimeType is string &&
+             data.mimeType.size() >= 1 &&
+             data.mimeType.size() <= 60 &&
+             data.mimeType.matches("^(image/(jpeg|png|webp|gif)|video/(mp4|webm)|audio/(mpeg|mp3|wav|ogg|aac|m4a|x-m4a|mp4|webm|flac))$") &&
+             data.originalName is string &&
+             data.originalName.size() >= 0 &&
+             data.originalName.size() <= 160 &&
+             data.totalBytes is int &&
+             data.totalBytes >= 1 &&
+             data.totalBytes <= 20971520 &&
+             data.chunkCount is int &&
+             data.chunkCount >= 1 &&
+             data.chunkCount <= 45 &&
+             isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidMediaChunk(data, chunkId) {
+      let allowedFields = ['index', 'data'];
+      return chunkId.size() >= 1 &&
+             chunkId.size() <= 8 &&
+             data.keys().hasOnly(allowedFields) &&
+             data.keys().hasAll(allowedFields) &&
+             data.index is int &&
+             data.index >= 0 &&
+             data.index <= 44 &&
+             data.data is string &&
+             data.data.size() >= 1 &&
+             data.data.size() <= 700000;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -395,6 +451,27 @@ service cloud.firestore {
                        areImmutableFieldsUnchanged(['uploadedAt']) &&
                        isIdUnchangedIfPresent();
       allow delete: if isAdmin();
+    }
+
+    // Chunked Media (Spark-plan alternative to Firebase Storage):
+    // - Admin: validated create/update/delete; Admin & User: read-only
+    // - Unauthenticated: denied
+    match /media/{mediaId} {
+      allow read: if isAdmin() || isUser();
+      allow create: if isAdmin() && isValidMediaMeta(request.resource.data, mediaId);
+      allow update: if isAdmin() &&
+                       isValidMediaMeta(request.resource.data, mediaId) &&
+                       areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+
+      match /chunks/{chunkId} {
+        allow read: if isAdmin() || isUser();
+        allow create: if isAdmin() && isValidMediaChunk(request.resource.data, chunkId);
+        allow update: if isAdmin() &&
+                         isValidMediaChunk(request.resource.data, chunkId) &&
+                         areImmutableFieldsUnchanged(['index']);
+        allow delete: if isAdmin();
+      }
     }
 
     // Audit Logs:

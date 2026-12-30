@@ -140,7 +140,7 @@ export const api = {
     imageUrl: string;
     animationMode: string;
     speed: number;
-  }): Promise<{ configured: boolean; mode: string; message: string; error?: string }> => ({
+  }) => ({
     configured: false,
     mode: 'local-ascii',
     message: 'Using built-in local ASCII eye animation engine.',

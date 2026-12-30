@@ -7,15 +7,8 @@ service firebase.storage {
 
     function isAdmin() {
       return isSignedIn() && (
-        ('role' in request.auth.token && request.auth.token.role == 'admin') ||
-        (
-          'firebase' in request.auth.token &&
-          'sign_in_provider' in request.auth.token.firebase &&
-          request.auth.token.firebase.sign_in_provider == 'password' &&
-          'email' in request.auth.token &&
-          request.auth.token.email is string &&
-          request.auth.token.email.lower() == 'admin@sajiii.app'
-        )
+        request.auth.token.role == 'admin' ||
+        request.auth.token.email == 'admin@sajiii.app'
       );
     }
 

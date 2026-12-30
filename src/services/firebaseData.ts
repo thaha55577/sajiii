@@ -11,15 +11,16 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import {
-  deleteObject,
-  getDownloadURL,
-  ref,
-  uploadBytes,
-  uploadString,
-} from 'firebase/storage';
-import { firebaseAuth, firestoreDb, firebaseStorage } from './firebase';
+import { firebaseAuth, firestoreDb } from './firebase';
 import { resolveRoleFromFirebaseUser } from './firebaseAuth';
+import {
+  dehydrateMediaUrl,
+  deleteFirestoreMedia,
+  hydrateMediaUrl,
+  isMediaRef,
+  uploadDataUrlToFirestoreMedia,
+  uploadFileToFirestoreMedia,
+} from './firebaseMedia';
 import type {
   Artwork,
   StudioSettings,
@@ -52,6 +53,54 @@ function safeId(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
     : `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined));
+}
+
+async function hydrateArtwork(art: Artwork): Promise<Artwork> {
+  const [originalImageUrl, originalVideoUrl, generatedImageUrl, variants] = await Promise.all([
+    hydrateMediaUrl(art.originalImageUrl),
+    hydrateMediaUrl(art.originalVideoUrl),
+    hydrateMediaUrl(art.generatedImageUrl),
+    art.variants && art.variants.length > 0
+      ? Promise.all(
+          art.variants.map(async (v) => ({
+            ...v,
+            generatedImageUrl: await hydrateMediaUrl(v.generatedImageUrl),
+          }))
+        )
+      : Promise.resolve(art.variants),
+  ]);
+
+  return {
+    ...art,
+    originalImageUrl,
+    ...(originalVideoUrl ? { originalVideoUrl } : {}),
+    generatedImageUrl,
+    ...(variants ? { variants } : {}),
+  };
+}
+
+function dehydrateArtworkPatch(patch: Partial<Artwork>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...patch };
+  if ('originalImageUrl' in out && typeof out.originalImageUrl === 'string') {
+    out.originalImageUrl = dehydrateMediaUrl(out.originalImageUrl);
+  }
+  if ('originalVideoUrl' in out && typeof out.originalVideoUrl === 'string') {
+    out.originalVideoUrl = dehydrateMediaUrl(out.originalVideoUrl);
+  }
+  if ('generatedImageUrl' in out && typeof out.generatedImageUrl === 'string') {
+    out.generatedImageUrl = dehydrateMediaUrl(out.generatedImageUrl);
+  }
+  if (Array.isArray(out.variants)) {
+    out.variants = out.variants.map((v) => ({
+      ...v,
+      generatedImageUrl: dehydrateMediaUrl(v.generatedImageUrl),
+    }));
+  }
+  return stripUndefined(out);
 }
 
 export async function fbListArtworks(status?: 'all' | 'published' | 'draft'): Promise<Artwork[]> {
@@ -91,7 +140,7 @@ export async function fbListArtworks(status?: 'all' | 'published' | 'draft'): Pr
       a.showOriginalToUser === false ? { ...a, originalImageUrl: '' } : a
     );
   }
-  return items;
+  return Promise.all(items.map(hydrateArtwork));
 }
 
 export async function fbGetArtwork(id: string): Promise<Artwork> {
@@ -101,11 +150,7 @@ export async function fbGetArtwork(id: string): Promise<Artwork> {
   if (!isAdminSession() && !art.isPublished) {
     throw new Error('Artwork not found.');
   }
-  return art;
-}
-
-function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined));
+  return hydrateArtwork(art);
 }
 
 export async function fbCreateArtwork(payload: Partial<Artwork>): Promise<Artwork> {
@@ -120,9 +165,9 @@ export async function fbCreateArtwork(payload: Partial<Artwork>): Promise<Artwor
     id,
     title: String(payload.title || 'Untitled Gaze').slice(0, 160),
     message: String(payload.message || '').slice(0, 2000),
-    originalImageUrl: String(payload.originalImageUrl || ''),
-    originalVideoUrl: String(payload.originalVideoUrl || ''),
-    generatedImageUrl: String(payload.generatedImageUrl || ''),
+    originalImageUrl: dehydrateMediaUrl(String(payload.originalImageUrl || '')),
+    originalVideoUrl: dehydrateMediaUrl(String(payload.originalVideoUrl || '')),
+    generatedImageUrl: dehydrateMediaUrl(String(payload.generatedImageUrl || '')),
     asciiText: String(payload.asciiText || '').slice(0, 450000),
     asciiStyle: payload.asciiStyle || 'classic',
     ...(payload.asciiSettings ? { asciiSettings: payload.asciiSettings } : {}),
@@ -140,26 +185,31 @@ export async function fbCreateArtwork(payload: Partial<Artwork>): Promise<Artwor
       showBorderGlow: true,
     },
     ...(payload.eyeRegion ? { eyeRegion: payload.eyeRegion } : {}),
-    variants: Array.isArray(payload.variants) ? payload.variants.slice(0, 12) : [],
+    variants: Array.isArray(payload.variants)
+      ? payload.variants.slice(0, 12).map((v) => ({
+          ...v,
+          generatedImageUrl: dehydrateMediaUrl(v.generatedImageUrl),
+        }))
+      : [],
     showOriginalToUser: Boolean(payload.showOriginalToUser ?? true),
     isPublished: Boolean(payload.isPublished ?? false),
     displayOrder: Math.max(0, Math.min(1000000, rawOrder)),
     createdAt: now,
     updatedAt: now,
   } as Artwork;
-  await setDoc(doc(firestoreDb, 'artworks', id), stripUndefined(artwork as unknown as Record<string, unknown>));
-  return artwork;
+  await setDoc(doc(firestoreDb, 'artworks', id), dehydrateArtworkPatch(artwork));
+  return hydrateArtwork(artwork);
 }
 
 export async function fbUpdateArtwork(id: string, patch: Partial<Artwork>): Promise<Artwork> {
   const refDoc = doc(firestoreDb, 'artworks', id);
   const now = new Date().toISOString();
-  const cleanPatch = stripUndefined({ ...patch, updatedAt: now } as Record<string, unknown>);
+  const cleanPatch = dehydrateArtworkPatch({ ...patch, updatedAt: now });
   delete cleanPatch.createdAt;
   delete cleanPatch.id;
   await updateDoc(refDoc, cleanPatch);
   const fresh = await getDoc(refDoc);
-  return { id: fresh.id, ...(fresh.data() as Omit<Artwork, 'id'>) };
+  return hydrateArtwork({ id: fresh.id, ...(fresh.data() as Omit<Artwork, 'id'>) });
 }
 
 export async function fbDeleteArtwork(id: string): Promise<void> {
@@ -200,32 +250,38 @@ export async function fbListPhotos(): Promise<UploadedPhoto[]> {
     id: d.id,
     ...(d.data() as Omit<UploadedPhoto, 'id'>),
   }));
-  return items.sort(
+  items.sort(
     (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
+  );
+  return Promise.all(
+    items.map(async (p) => ({
+      ...p,
+      url: await hydrateMediaUrl(p.url),
+    }))
   );
 }
 
 export async function fbUploadFiles(files: File[]): Promise<UploadedPhoto[]> {
   const uploaded: UploadedPhoto[] = [];
   for (const file of files) {
-    const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const id = safeId();
+    const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+    const stored = await uploadFileToFirestoreMedia(file);
+    const id = stored.mediaId;
     const filename = `${id}.${ext}`;
-    const storagePath = `uploads/${filename}`;
-    const storageRef = ref(firebaseStorage, storagePath);
-    await uploadBytes(storageRef, file, { contentType: file.type || 'image/png' });
-    const url = await getDownloadURL(storageRef);
-    const record: UploadedPhoto = {
+    const dbRecord: UploadedPhoto = {
       id,
-      url,
+      url: stored.mediaRef,
       filename,
       originalName: file.name.slice(0, 160),
-      size: file.size,
-      mimeType: file.type || 'image/png',
+      size: stored.size,
+      mimeType: stored.mimeType,
       uploadedAt: new Date().toISOString(),
     };
-    await setDoc(doc(firestoreDb, 'photos', id), record);
-    uploaded.push(record);
+    await setDoc(doc(firestoreDb, 'photos', id), dbRecord);
+    uploaded.push({
+      ...dbRecord,
+      url: stored.blobUrl,
+    });
   }
   return uploaded;
 }
@@ -234,8 +290,8 @@ export async function fbDeletePhoto(id: string): Promise<void> {
   const d = await getDoc(doc(firestoreDb, 'photos', id));
   if (d.exists()) {
     const data = d.data() as UploadedPhoto;
-    if (data.filename) {
-      await deleteObject(ref(firebaseStorage, `uploads/${data.filename}`)).catch(() => undefined);
+    if (isMediaRef(data.url)) {
+      await deleteFirestoreMedia(data.url).catch(() => undefined);
     }
   }
   await deleteDoc(doc(firestoreDb, 'photos', id));
@@ -245,17 +301,14 @@ export async function fbUploadDataUrl(
   dataUrl: string,
   name: string
 ): Promise<{ url: string; filename: string; name: string; size: number; mimeType: string }> {
-  const id = safeId();
-  const filename = `${id}.png`;
-  const storageRef = ref(firebaseStorage, `artworks/published/${filename}`);
-  await uploadString(storageRef, dataUrl, 'data_url');
-  const url = await getDownloadURL(storageRef);
+  const stored = await uploadDataUrlToFirestoreMedia(dataUrl, name);
+  const ext = stored.mimeType.split('/')[1] || 'png';
   return {
-    url,
-    filename,
+    url: stored.blobUrl,
+    filename: `${stored.mediaId}.${ext}`,
     name: name.slice(0, 120),
-    size: Math.round((dataUrl.length * 3) / 4),
-    mimeType: 'image/png',
+    size: stored.size,
+    mimeType: stored.mimeType,
   };
 }
 
@@ -263,25 +316,41 @@ export async function fbGetSettings(): Promise<StudioSettings> {
   try {
     const snap = await getDoc(doc(firestoreDb, 'settings', 'studio'));
     if (!snap.exists()) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...(snap.data() as Partial<StudioSettings>) };
+    const merged: StudioSettings = {
+      ...DEFAULT_SETTINGS,
+      ...(snap.data() as Partial<StudioSettings>),
+    };
+    return {
+      ...merged,
+      backgroundAudioUrl: await hydrateMediaUrl(merged.backgroundAudioUrl),
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 }
 
 export async function fbUpdateSettings(patch: Partial<StudioSettings>): Promise<StudioSettings> {
-  const current = await fbGetSettings();
-  const next: StudioSettings = {
-    ...current,
-    ...patch,
+  const snap = await getDoc(doc(firestoreDb, 'settings', 'studio')).catch(() => null);
+  const existing = snap && snap.exists() ? (snap.data() as Partial<StudioSettings>) : {};
+  const cleanPatch = stripUndefined({ ...patch } as Record<string, unknown>);
+  if ('backgroundAudioUrl' in cleanPatch && typeof cleanPatch.backgroundAudioUrl === 'string') {
+    cleanPatch.backgroundAudioUrl = dehydrateMediaUrl(cleanPatch.backgroundAudioUrl);
+  }
+  const dbNext: StudioSettings = {
+    ...DEFAULT_SETTINGS,
+    ...existing,
+    ...(cleanPatch as Partial<StudioSettings>),
     updatedAt: new Date().toISOString(),
   };
   await setDoc(
     doc(firestoreDb, 'settings', 'studio'),
-    stripUndefined(next as unknown as Record<string, unknown>),
+    stripUndefined(dbNext as unknown as Record<string, unknown>),
     { merge: true }
   );
-  return next;
+  return {
+    ...dbNext,
+    backgroundAudioUrl: await hydrateMediaUrl(dbNext.backgroundAudioUrl),
+  };
 }
 
 export async function fbUploadAudio(file: File): Promise<{
@@ -290,19 +359,27 @@ export async function fbUploadAudio(file: File): Promise<{
   size: number;
   settings: StudioSettings;
 }> {
-  const ext = (file.name.split('.').pop() || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const filename = `${safeId()}.${ext}`;
-  const storageRef = ref(firebaseStorage, `audio/${filename}`);
-  await uploadBytes(storageRef, file, { contentType: file.type || 'audio/mpeg' });
-  const url = await getDownloadURL(storageRef);
+  const stored = await uploadFileToFirestoreMedia(file);
   const settings = await fbUpdateSettings({
-    backgroundAudioUrl: url,
+    backgroundAudioUrl: stored.mediaRef,
     backgroundAudioName: file.name.slice(0, 160),
     backgroundAudioEnabled: true,
   });
-  return { url, name: file.name, size: file.size, settings };
+  return {
+    url: stored.blobUrl,
+    name: file.name,
+    size: stored.size,
+    settings,
+  };
 }
 
 export async function fbDeleteAudio(): Promise<StudioSettings> {
+  const snap = await getDoc(doc(firestoreDb, 'settings', 'studio')).catch(() => null);
+  if (snap && snap.exists()) {
+    const prev = snap.data() as Partial<StudioSettings>;
+    if (isMediaRef(prev.backgroundAudioUrl)) {
+      await deleteFirestoreMedia(prev.backgroundAudioUrl).catch(() => undefined);
+    }
+  }
   return fbUpdateSettings({ backgroundAudioUrl: '', backgroundAudioName: '' });
 }
