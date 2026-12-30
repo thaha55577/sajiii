@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import { api } from './services/api';
+import { subscribeAuthState } from './services/firebaseAuth';
 import type { AppStatus, PortalRole } from './types/artwork';
 import { AsciiLoadingScreen } from './components/AsciiLoadingScreen';
 import { PortalLogin } from './pages/PortalLogin';
@@ -23,14 +24,12 @@ function AppShell() {
   });
 
   useEffect(() => {
-    Promise.all([
-      api.getSession().catch(() => ({ authenticated: false, role: null })),
-      api.getStatus().catch(() => null),
-    ]).then(([session, st]) => {
-      setRole(session.authenticated ? session.role : null);
-      if (st) setStatus(st);
+    const unsubscribe = subscribeAuthState((nextRole) => {
+      setRole(nextRole);
       setAuthChecked(true);
     });
+    api.getStatus().then((st) => setStatus(st)).catch(() => undefined);
+    return () => unsubscribe();
   }, []);
 
   const handleAuthenticated = useCallback(

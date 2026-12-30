@@ -5,13 +5,26 @@ rules_version = '2';
 // ===============================================================
 //
 // Application: ASCII EYES
-// Authorization: Firebase Auth custom claims (`request.auth.token.role`)
-//   - 'admin': Full read/write/create/update/delete on artworks (incl. drafts),
-//              read/write on settings, read-only on auditLogs.
-//   - 'user':  Read-only on artworks where `isPublished == true`.
-//              Queries on `artworks` MUST filter with `.where('isPublished', '==', true)`.
-//              No write access anywhere.
-//   - Unauthenticated or any other/missing role: Denied all access.
+// Authorization:
+//   1. Firebase Auth custom claims (`request.auth.token.role`), OR
+//   2. Provisioned Firebase Auth Email/Password accounts (`request.auth.token.email`):
+//      - 'admin': `role == 'admin'` OR Email/Password `admin@sajiii.app`.
+//                 Full read/write/create/update/delete on artworks (incl. drafts),
+//                 read/write on settings, read-only on auditLogs.
+//      - 'user':  `role == 'user'` OR Email/Password `user@sajiii.app`.
+//                 Read-only on artworks where `isPublished == true`.
+//                 Queries on `artworks` MUST filter with `.where('isPublished', '==', true)`.
+//                 No write access anywhere.
+//      - Unauthenticated or any other/missing role & email: Denied all access.
+//
+// SECURITY CAVEAT on `email_verified`:
+//   This project uses internal, non-verified app-scoped Email/Password accounts
+//   (`admin@sajiii.app`, `user@sajiii.app` — see `src/services/firebaseAuth.ts`).
+//   Therefore `request.auth.token.email_verified == true` is NOT enforced here,
+//   though `sign_in_provider == 'password'` IS required. Keep public sign-up
+//   disabled in Firebase Console; before broad production use, either mark these
+//   accounts verified and enforce `email_verified == true`, or migrate exclusively
+//   to server-issued custom claims (`request.auth.token.role`).
 //
 // Collection: artworks/{artworkId}
 // Document ID: Non-empty string (1..128 chars)
@@ -20,10 +33,12 @@ rules_version = '2';
 //   - title: string (required, 1..160 chars)
 //   - message: string (optional, 0..2000 chars)
 //   - originalImageUrl: string (required, 0..2000 chars; empty, https://, http://, or relative /path)
+//   - originalVideoUrl: string (optional, 0..2000 chars; empty, https://, http://, or relative /path)
 //   - generatedImageUrl: string (required, 0..2000 chars; empty, https://, http://, or relative /path)
 //   - asciiText: string (required, 0..450000 chars; note: Firestore 1 MiB doc limit also applies to UTF-8 bytes)
 //   - asciiStyle: string (required, enum: 'classic', 'dotted', 'high-contrast',
 //                         'minimal', 'detailed', 'matrix', 'cinematic')
+//   - asciiSettings: map (optional, max 30 keys) — tighten allowed subkeys once schema is finalized
 //   - animationSettings: map (optional, max 30 keys) — tighten allowed subkeys once schema is finalized
 //   - textSettings: map (optional, max 30 keys) — tighten allowed subkeys once schema is finalized
 //   - eyeRegion: map (optional, max 20 keys) — tighten allowed subkeys once schema is finalized
@@ -37,12 +52,28 @@ rules_version = '2';
 //   - createdAt: timestamp or ISO 8601 string (required, immutable on update)
 //   - updatedAt: timestamp or ISO 8601 string (required)
 //
-// Collection: settings/{docId}
+// Collection: settings/studio
+// Access: Admin read/write/delete; authenticated `user` role read-only (gallery heading,
+//         tagline, and background audio playback). Do NOT store secrets or PII here.
+//
+// Collection: settings/{docId} (all other docIds)
 // Document ID: Non-empty string (1..128 chars)
 // Access: Admin read/write only.
 // Fields: Flexible map (1..50 keys). Tighten with explicit `hasOnly([...])` once schema is finalized.
 //   - createdAt: timestamp or ISO 8601 string (optional, immutable once set)
 //   - updatedAt: timestamp or ISO 8601 string (optional)
+//
+// Collection: photos/{photoId}
+// Document ID: Non-empty string (1..128 chars)
+// Access: Admin read/create/update/delete only (strictly denied for 'user' and unauthenticated).
+// Fields:
+//   - id: string (optional, immutable once set, must equal photoId)
+//   - url: string (required, 1..2000 chars; https://, http://, or relative /path)
+//   - filename: string (required, 1..200 chars; safe filename without path separators or `..`)
+//   - originalName: string (required, 0..160 chars)
+//   - size: number (required, 0..52428800 bytes — 50 MiB limit)
+//   - mimeType: string (required, 1..100 chars; valid `type/subtype` format)
+//   - uploadedAt: timestamp or ISO 8601 string (required, immutable on update)
 //
 // Collection: auditLogs/{logId}
 // Access: Admin read only. No client writes (written strictly via Admin SDK / Cloud Functions).
@@ -68,14 +99,30 @@ service cloud.firestore {
              request.auth.token.role == role;
     }
 
-    // Admin role (derived strictly from trusted custom claims, never client data)
-    function isAdmin() {
-      return hasRole('admin');
+    // Check if the authenticated user signed in via Email/Password with an internal app email.
+    // SECURITY CAVEAT: `email_verified` is intentionally omitted ONLY because this project
+    // uses internal non-verified app-scoped emails provisioned directly in Firebase Console
+    // (see `src/services/firebaseAuth.ts`). Keep public self-registration disabled in Firebase
+    // Console, and before broad production launch either mark these accounts verified and add
+    // `&& request.auth.token.email_verified == true` or rely strictly on custom claims.
+    function hasAuthEmail(expectedEmail) {
+      return isAuthenticated() &&
+             'firebase' in request.auth.token &&
+             'sign_in_provider' in request.auth.token.firebase &&
+             request.auth.token.firebase.sign_in_provider == 'password' &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() == expectedEmail;
     }
 
-    // Standard viewer role (derived strictly from trusted custom claims)
+    // Admin role (derived strictly from trusted Firebase Auth token claims/email, never client data)
+    function isAdmin() {
+      return hasRole('admin') || hasAuthEmail('admin@sajiii.app');
+    }
+
+    // Standard viewer role (derived strictly from trusted Firebase Auth token claims/email)
     function isUser() {
-      return hasRole('user');
+      return hasRole('user') || hasAuthEmail('user@sajiii.app');
     }
 
     // Check if user owns a user-scoped document
@@ -172,9 +219,11 @@ service cloud.firestore {
         'title',
         'message',
         'originalImageUrl',
+        'originalVideoUrl',
         'generatedImageUrl',
         'asciiText',
         'asciiStyle',
+        'asciiSettings',
         'animationSettings',
         'textSettings',
         'eyeRegion',
@@ -217,12 +266,14 @@ service cloud.firestore {
              data.title.size() <= 160 &&
              isValidOptionalString(data, 'message', 0, 2000) &&
              isValidImageUrlOrEmpty(data.originalImageUrl) &&
+             (!('originalVideoUrl' in data) || isValidImageUrlOrEmpty(data.originalVideoUrl)) &&
              isValidImageUrlOrEmpty(data.generatedImageUrl) &&
              data.asciiText is string &&
              data.asciiText.size() >= 0 &&
              data.asciiText.size() <= 450000 &&
              data.asciiStyle is string &&
              data.asciiStyle in validStyles &&
+             (!('asciiSettings' in data) || isValidMapSize(data.asciiSettings, 30)) &&
              (!('animationSettings' in data) || isValidMapSize(data.animationSettings, 30)) &&
              (!('textSettings' in data) || isValidMapSize(data.textSettings, 30)) &&
              (!('eyeRegion' in data) || isValidMapSize(data.eyeRegion, 20)) &&
@@ -246,6 +297,50 @@ service cloud.firestore {
              isValidOptionalDateOrTimestamp(data, 'updatedAt');
     }
 
+    function isValidPhoto(data, photoId) {
+      let allowedFields = [
+        'id',
+        'url',
+        'filename',
+        'originalName',
+        'size',
+        'mimeType',
+        'uploadedAt'
+      ];
+      let requiredFields = [
+        'url',
+        'filename',
+        'originalName',
+        'size',
+        'mimeType',
+        'uploadedAt'
+      ];
+
+      return photoId.size() >= 1 &&
+             photoId.size() <= 128 &&
+             data.keys().hasOnly(allowedFields) &&
+             data.keys().hasAll(requiredFields) &&
+             (!('id' in data) || (data.id is string && data.id == photoId)) &&
+             isValidImageUrlOrEmpty(data.url) &&
+             data.url.size() > 0 &&
+             data.filename is string &&
+             data.filename.size() >= 1 &&
+             data.filename.size() <= 200 &&
+             data.filename.matches("^[a-zA-Z0-9._-]+$") &&
+             !data.filename.matches(".*\\.\\..*") &&
+             data.originalName is string &&
+             data.originalName.size() >= 0 &&
+             data.originalName.size() <= 160 &&
+             data.size is number &&
+             data.size >= 0 &&
+             data.size <= 52428800 &&
+             data.mimeType is string &&
+             data.mimeType.size() >= 1 &&
+             data.mimeType.size() <= 100 &&
+             data.mimeType.matches("^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*$") &&
+             isValidDateOrTimestamp(data.uploadedAt);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -264,14 +359,41 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Settings:
-    // - Admin read/write only with bounded map validation and immutable createdAt
-    match /settings/{docId} {
-      allow read: if isAdmin();
-      allow create: if isAdmin() && isValidSettings(request.resource.data, docId);
+    // Studio Settings (gallery heading, tagline, background audio playback):
+    // - Admin: full schema-validated read/create/update/delete
+    // - User: read-only access ONLY to `settings/studio` (no secrets or PII allowed here)
+    // - Unauthenticated: denied
+    match /settings/studio {
+      allow read: if isAdmin() || isUser();
+      allow create: if isAdmin() && isValidSettings(request.resource.data, 'studio');
       allow update: if isAdmin() &&
+                       isValidSettings(request.resource.data, 'studio') &&
+                       isCreatedAtUnchangedIfPresent();
+      allow delete: if isAdmin();
+    }
+
+    // All other Settings documents:
+    // - Admin read/write only with bounded map validation and immutable createdAt
+    // - User and unauthenticated access denied
+    match /settings/{docId} {
+      allow read: if docId != 'studio' && isAdmin();
+      allow create: if docId != 'studio' && isAdmin() && isValidSettings(request.resource.data, docId);
+      allow update: if docId != 'studio' && isAdmin() &&
                        isValidSettings(request.resource.data, docId) &&
                        isCreatedAtUnchangedIfPresent();
+      allow delete: if docId != 'studio' && isAdmin();
+    }
+
+    // Photos:
+    // - Admin read/create/update/delete only with strict schema validation and immutable fields
+    // - User and unauthenticated access strictly denied
+    match /photos/{photoId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidPhoto(request.resource.data, photoId);
+      allow update: if isAdmin() &&
+                       isValidPhoto(request.resource.data, photoId) &&
+                       areImmutableFieldsUnchanged(['uploadedAt']) &&
+                       isIdUnchangedIfPresent();
       allow delete: if isAdmin();
     }
 

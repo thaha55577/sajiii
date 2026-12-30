@@ -1,3 +1,26 @@
+import { firebaseAuth } from './firebase';
+import {
+  loginWithFirebasePasscode,
+  logoutFromFirebase,
+  resolveRoleFromFirebaseUser,
+} from './firebaseAuth';
+import {
+  fbCreateArtwork,
+  fbDeleteArtwork,
+  fbDeleteAudio,
+  fbDeletePhoto,
+  fbGetArtwork,
+  fbGetSettings,
+  fbGetStats,
+  fbListArtworks,
+  fbListPhotos,
+  fbReorderArtworks,
+  fbUpdateArtwork,
+  fbUpdateSettings,
+  fbUploadAudio,
+  fbUploadDataUrl,
+  fbUploadFiles,
+} from './firebaseData';
 import type {
   AppStatus,
   Artwork,
@@ -7,134 +30,119 @@ import type {
   UploadedPhoto,
 } from '../types/artwork';
 
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const isFormData = options.body instanceof FormData;
-  const res = await fetch(url, {
-    credentials: 'include',
-    headers: {
-      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data?.error || `Request failed with status ${res.status}`);
-    (err as Error & { status?: number }).status = res.status;
-    throw err;
-  }
-  return data as T;
-}
-
+/**
+ * Unified API facade: uses Firebase Authentication + Cloud Firestore + Firebase Storage
+ * so login, photo uploads, audio, and published artworks work permanently on Vercel
+ * and locally with zero server env-var setup!
+ */
 export const api = {
-  getStatus: () => request<AppStatus>('/api/status'),
+  getStatus: async (): Promise<AppStatus> => ({
+    appName: 'SAJIIII',
+    tagline: 'FOR YOU SAJII',
+    galleryHeading: 'A World Beyond Ordinary Images',
+    gallerySubtitle: 'Every image holds a story. Every eye holds a thousand emotions.',
+    aiAnimationConfigured: false,
+    storageMode: 'firebase-cloud',
+  }),
 
-  getSession: () =>
-    request<{ authenticated: boolean; role: PortalRole | null }>('/api/auth/me'),
-
-  login: (portal: PortalRole | 'auto', passcode: string) =>
-    request<{ authenticated: boolean; role: PortalRole }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ portal, passcode }),
-    }),
-
-  logout: () =>
-    request<{ authenticated: false; role: null }>('/api/auth/logout', {
-      method: 'POST',
-    }),
-
-  getStats: () => request<StudioStats>('/api/admin/stats'),
-
-  listArtworks: (status?: 'all' | 'published' | 'draft') =>
-    request<{ artworks: Artwork[] }>(
-      status && status !== 'all' ? `/api/artworks?status=${status}` : '/api/artworks'
-    ),
-
-  getArtwork: (id: string) =>
-    request<{ artwork: Artwork }>(`/api/artworks/${encodeURIComponent(id)}`),
-
-  createArtwork: (payload: Partial<Artwork>) =>
-    request<{ artwork: Artwork }>('/api/artworks', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  updateArtwork: (id: string, patch: Partial<Artwork>) =>
-    request<{ artwork: Artwork }>(`/api/artworks/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
-
-  deleteArtwork: (id: string) =>
-    request<{ deleted: boolean; id: string }>(`/api/artworks/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
-
-  reorderArtworks: (orderedIds: string[]) =>
-    request<{ artworks: Artwork[] }>('/api/artworks/reorder', {
-      method: 'POST',
-      body: JSON.stringify({ orderedIds }),
-    }),
-
-  listPhotos: () => request<{ photos: UploadedPhoto[] }>('/api/photos'),
-
-  deletePhoto: (id: string) =>
-    request<{ deleted: boolean; id: string }>(`/api/photos/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
-
-  uploadFiles: (files: File[]) => {
-    const form = new FormData();
-    for (const file of files) {
-      form.append('files', file);
-    }
-    return request<{ files: UploadedPhoto[] }>('/api/upload', {
-      method: 'POST',
-      body: form,
-    });
+  getSession: async (): Promise<{ authenticated: boolean; role: PortalRole | null }> => {
+    const role = resolveRoleFromFirebaseUser(firebaseAuth.currentUser);
+    return { authenticated: Boolean(role), role };
   },
 
-  uploadDataUrl: (dataUrl: string, name: string) =>
-    request<{ url: string; filename: string; name: string; size: number; mimeType: string }>(
-      '/api/upload/dataurl',
-      {
-        method: 'POST',
-        body: JSON.stringify({ dataUrl, name }),
-      }
-    ),
-
-  getSettings: () => request<{ settings: StudioSettings }>('/api/settings'),
-
-  updateSettings: (patch: Partial<StudioSettings>) =>
-    request<{ settings: StudioSettings }>('/api/settings', {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
-
-  uploadAudio: (file: File) => {
-    const form = new FormData();
-    form.append('file', file);
-    return request<{ url: string; name: string; size: number; settings: StudioSettings }>(
-      '/api/upload/audio',
-      {
-        method: 'POST',
-        body: form,
-      }
-    );
+  login: async (
+    _portal: PortalRole | 'auto',
+    passcode: string
+  ): Promise<{ authenticated: boolean; role: PortalRole }> => {
+    const role = await loginWithFirebasePasscode(passcode);
+    return { authenticated: true, role };
   },
 
-  deleteAudio: () =>
-    request<{ deleted: boolean; settings: StudioSettings }>('/api/settings/audio', {
-      method: 'DELETE',
-    }),
+  logout: async (): Promise<{ authenticated: false; role: null }> => {
+    await logoutFromFirebase();
+    return { authenticated: false, role: null };
+  },
 
-  requestAiAnimation: (payload: { imageUrl: string; animationMode: string; speed: number }) =>
-    request<{ configured: boolean; mode: string; message?: string; error?: string; result?: unknown }>(
-      '/api/animate/ai',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    ),
+  getStats: (): Promise<StudioStats> => fbGetStats(),
+
+  listArtworks: async (
+    status?: 'all' | 'published' | 'draft'
+  ): Promise<{ artworks: Artwork[] }> => {
+    const artworks = await fbListArtworks(status);
+    return { artworks };
+  },
+
+  getArtwork: async (id: string): Promise<{ artwork: Artwork }> => {
+    const artwork = await fbGetArtwork(id);
+    return { artwork };
+  },
+
+  createArtwork: async (payload: Partial<Artwork>): Promise<{ artwork: Artwork }> => {
+    const artwork = await fbCreateArtwork(payload);
+    return { artwork };
+  },
+
+  updateArtwork: async (
+    id: string,
+    patch: Partial<Artwork>
+  ): Promise<{ artwork: Artwork }> => {
+    const artwork = await fbUpdateArtwork(id, patch);
+    return { artwork };
+  },
+
+  deleteArtwork: async (id: string): Promise<{ deleted: boolean; id: string }> => {
+    await fbDeleteArtwork(id);
+    return { deleted: true, id };
+  },
+
+  reorderArtworks: async (orderedIds: string[]): Promise<{ artworks: Artwork[] }> => {
+    const artworks = await fbReorderArtworks(orderedIds);
+    return { artworks };
+  },
+
+  listPhotos: async (): Promise<{ photos: UploadedPhoto[] }> => {
+    const photos = await fbListPhotos();
+    return { photos };
+  },
+
+  deletePhoto: async (id: string): Promise<{ deleted: boolean; id: string }> => {
+    await fbDeletePhoto(id);
+    return { deleted: true, id };
+  },
+
+  uploadFiles: async (files: File[]): Promise<{ files: UploadedPhoto[] }> => {
+    const uploaded = await fbUploadFiles(files);
+    return { files: uploaded };
+  },
+
+  uploadDataUrl: (dataUrl: string, name: string) => fbUploadDataUrl(dataUrl, name),
+
+  getSettings: async (): Promise<{ settings: StudioSettings }> => {
+    const settings = await fbGetSettings();
+    return { settings };
+  },
+
+  updateSettings: async (
+    patch: Partial<StudioSettings>
+  ): Promise<{ settings: StudioSettings }> => {
+    const settings = await fbUpdateSettings(patch);
+    return { settings };
+  },
+
+  uploadAudio: (file: File) => fbUploadAudio(file),
+
+  deleteAudio: async (): Promise<{ deleted: boolean; settings: StudioSettings }> => {
+    const settings = await fbDeleteAudio();
+    return { deleted: true, settings };
+  },
+
+  requestAiAnimation: async (_payload: {
+    imageUrl: string;
+    animationMode: string;
+    speed: number;
+  }) => ({
+    configured: false,
+    mode: 'local-ascii',
+    message: 'Using built-in local ASCII eye animation engine.',
+  }),
 };
