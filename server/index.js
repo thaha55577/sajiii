@@ -40,13 +40,14 @@ const SESSION_COOKIE = 'ascii_eyes_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB (supports optional eye video clips)
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-if (!process.env.SESSION_SECRET) {
-  console.warn('[security] SESSION_SECRET missing in .env; using ephemeral secret (sessions reset on restart).');
+const stripEnv = (v) => String(v || '').trim().replace(/^["']|["']$/g, '');
+const SESSION_SECRET = stripEnv(process.env.SESSION_SECRET) || crypto.randomBytes(32).toString('hex');
+if (!stripEnv(process.env.SESSION_SECRET)) {
+  console.warn('[security] SESSION_SECRET missing in env; using ephemeral secret (sessions reset on restart).');
 }
 
-const ADMIN_PASSCODE_HASH = process.env.ADMIN_PASSCODE_HASH || '';
-const USER_PASSCODE_HASH = process.env.USER_PASSCODE_HASH || '';
+const ADMIN_PASSCODE_HASH = stripEnv(process.env.ADMIN_PASSCODE_HASH);
+const USER_PASSCODE_HASH = stripEnv(process.env.USER_PASSCODE_HASH);
 
 if (!ADMIN_PASSCODE_HASH || !USER_PASSCODE_HASH) {
   console.warn('[security] ADMIN_PASSCODE_HASH or USER_PASSCODE_HASH is missing in .env. Login will fail until configured.');
@@ -194,8 +195,12 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   if (!ADMIN_PASSCODE_HASH || !USER_PASSCODE_HASH) {
+    const missing = [];
+    if (!ADMIN_PASSCODE_HASH) missing.push('ADMIN_PASSCODE_HASH');
+    if (!USER_PASSCODE_HASH) missing.push('USER_PASSCODE_HASH');
+    if (!stripEnv(process.env.SESSION_SECRET)) missing.push('SESSION_SECRET');
     return res.status(503).json({
-      error: 'Server passcodes are not configured. Run setup and restart the server.',
+      error: `Missing Vercel/server environment variable(s): ${missing.join(', ')}. Add them in Settings → Environment Variables and Redeploy.`,
     });
   }
 
