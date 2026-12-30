@@ -41,7 +41,7 @@ rules_version = '2';
 //   - asciiSettings: map (optional, max 30 keys) — tighten allowed subkeys once schema is finalized
 //   - animationSettings: map (optional, max 30 keys) — tighten allowed subkeys once schema is finalized
 //   - textSettings: map (optional, max 30 keys) — tighten allowed subkeys once schema is finalized
-//   - eyeRegion: map (optional, max 20 keys) — tighten allowed subkeys once schema is finalized
+//   - eyeRegion: map or null (optional, max 20 keys when map) — tighten allowed subkeys once schema is finalized
 //   - variants: list (optional, max 20 items) — tighten element validation once schema is finalized
 //   - showOriginalToUser: bool (required) — NOTE: Firestore rules are document-level, not field-level.
 //                         If `originalImageUrl` must be strictly hidden from `role == 'user'` clients
@@ -276,7 +276,7 @@ service cloud.firestore {
              (!('asciiSettings' in data) || isValidMapSize(data.asciiSettings, 30)) &&
              (!('animationSettings' in data) || isValidMapSize(data.animationSettings, 30)) &&
              (!('textSettings' in data) || isValidMapSize(data.textSettings, 30)) &&
-             (!('eyeRegion' in data) || isValidMapSize(data.eyeRegion, 20)) &&
+             (!('eyeRegion' in data) || data.eyeRegion == null || isValidMapSize(data.eyeRegion, 20)) &&
              (!('variants' in data) || isValidList(data.variants, 20)) &&
              data.showOriginalToUser is bool &&
              data.isPublished is bool &&

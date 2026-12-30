@@ -104,10 +104,18 @@ export async function fbGetArtwork(id: string): Promise<Artwork> {
   return art;
 }
 
+function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined));
+}
+
 export async function fbCreateArtwork(payload: Partial<Artwork>): Promise<Artwork> {
   const now = new Date().toISOString();
   const id = safeId();
   const existing = await fbListArtworks('all').catch(() => []);
+  const rawOrder =
+    typeof payload.displayOrder === 'number' && Number.isFinite(payload.displayOrder)
+      ? payload.displayOrder
+      : existing.length;
   const artwork: Artwork = {
     id,
     title: String(payload.title || 'Untitled Gaze').slice(0, 160),
@@ -117,7 +125,7 @@ export async function fbCreateArtwork(payload: Partial<Artwork>): Promise<Artwor
     generatedImageUrl: String(payload.generatedImageUrl || ''),
     asciiText: String(payload.asciiText || '').slice(0, 450000),
     asciiStyle: payload.asciiStyle || 'classic',
-    asciiSettings: payload.asciiSettings,
+    ...(payload.asciiSettings ? { asciiSettings: payload.asciiSettings } : {}),
     animationSettings: payload.animationSettings || {
       enabled: true,
       mode: 'blink',
@@ -135,21 +143,21 @@ export async function fbCreateArtwork(payload: Partial<Artwork>): Promise<Artwor
     variants: Array.isArray(payload.variants) ? payload.variants.slice(0, 12) : [],
     showOriginalToUser: Boolean(payload.showOriginalToUser ?? true),
     isPublished: Boolean(payload.isPublished ?? false),
-    displayOrder: typeof payload.displayOrder === 'number' ? payload.displayOrder : existing.length,
+    displayOrder: Math.max(0, Math.min(1000000, rawOrder)),
     createdAt: now,
     updatedAt: now,
   } as Artwork;
-  await setDoc(doc(firestoreDb, 'artworks', id), artwork);
+  await setDoc(doc(firestoreDb, 'artworks', id), stripUndefined(artwork as unknown as Record<string, unknown>));
   return artwork;
 }
 
 export async function fbUpdateArtwork(id: string, patch: Partial<Artwork>): Promise<Artwork> {
   const refDoc = doc(firestoreDb, 'artworks', id);
   const now = new Date().toISOString();
-  const cleanPatch = { ...patch, updatedAt: now };
-  delete (cleanPatch as Partial<Artwork>).createdAt;
-  delete (cleanPatch as Partial<Artwork>).id;
-  await updateDoc(refDoc, cleanPatch as Record<string, unknown>);
+  const cleanPatch = stripUndefined({ ...patch, updatedAt: now } as Record<string, unknown>);
+  delete cleanPatch.createdAt;
+  delete cleanPatch.id;
+  await updateDoc(refDoc, cleanPatch);
   const fresh = await getDoc(refDoc);
   return { id: fresh.id, ...(fresh.data() as Omit<Artwork, 'id'>) };
 }
@@ -268,7 +276,11 @@ export async function fbUpdateSettings(patch: Partial<StudioSettings>): Promise<
     ...patch,
     updatedAt: new Date().toISOString(),
   };
-  await setDoc(doc(firestoreDb, 'settings', 'studio'), next, { merge: true });
+  await setDoc(
+    doc(firestoreDb, 'settings', 'studio'),
+    stripUndefined(next as unknown as Record<string, unknown>),
+    { merge: true }
+  );
   return next;
 }
 
