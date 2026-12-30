@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment & secrets (NEVER commit .env!)
+.env
+.env.local
+.env.*.local
+
+# Runtime uploads & local database
+server/data/uploads/*
+!server/data/uploads/.gitkeep
+server/data/db.json
+
+# Logs & OS files
+*.log
+.DS_Store
+.firebase/
+firebase-debug.log
