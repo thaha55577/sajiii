@@ -16,7 +16,7 @@ class PersistentAudioPlayer {
   private currentUrl = '';
   private unlocked = false;
   private playing = false;
-  private wantPlay = false;
+  private wantPlay = true;
   private listeners = new Set<Listener>();
 
   private ensureEl(): HTMLAudioElement | null {

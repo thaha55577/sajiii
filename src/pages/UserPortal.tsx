@@ -22,6 +22,7 @@ import {
 import { ArtworkViewerModal } from '../components/ArtworkViewerModal';
 import { AsciiAtlasCanvas } from '../components/AsciiAtlasCanvas';
 import { SorryHeartFall } from '../components/SorryHeartFall';
+import { EmotionalText } from '../components/EmotionalText';
 
 interface UserPortalProps {
   role: PortalRole;
@@ -87,13 +88,13 @@ export function UserPortal({ role, onSwitchToAdmin, onLogout }: UserPortalProps)
 
     const onGesture = () => {
       audioPlayer.retryIfWanted();
-      window.removeEventListener('pointerdown', onGesture);
-      window.removeEventListener('keydown', onGesture);
     };
     window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('touchstart', onGesture, { passive: true });
     window.addEventListener('keydown', onGesture, { passive: true });
     return () => {
       window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('touchstart', onGesture);
       window.removeEventListener('keydown', onGesture);
     };
   }, [audioUrl, settings.backgroundAudioVolume, settings.backgroundAudioLoop]);
@@ -231,6 +232,22 @@ export function UserPortal({ role, onSwitchToAdmin, onLogout }: UserPortalProps)
             <p className="mx-auto mt-4 max-w-xl font-cormorant italic text-lg sm:text-2xl text-zinc-400 leading-relaxed">
               {settings.gallerySubtitle}
             </p>
+
+            {settings.screenMessage && settings.screenMessage.trim() && (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.7, delay: 0.15 }}
+                className="mx-auto mt-6 max-w-2xl rounded-2xl border border-pink-200/20 bg-white/[0.04] px-6 py-4 backdrop-blur-md"
+              >
+                <p
+                  className="font-cormorant italic text-xl sm:text-2xl text-pink-100 leading-relaxed whitespace-pre-wrap"
+                  style={{ textShadow: '0 0 22px rgba(244,114,182,0.3)' }}
+                >
+                  {settings.screenMessage}
+                </p>
+              </motion.div>
+            )}
           </motion.div>
 
           {artworks.length > 0 && !showSorryIntro && (
@@ -257,6 +274,19 @@ export function UserPortal({ role, onSwitchToAdmin, onLogout }: UserPortalProps)
                 autoPlayIntro
                 heightClass="aspect-[16/10] sm:aspect-[16/9]"
               />
+
+              {/* Always show the admin's artwork title & custom message prominently right under the eyes */}
+              {(artworks[0].title || artworks[0].message) && (
+                <div className="mx-auto max-w-2xl rounded-2xl border border-white/10 bg-black/55 px-6 py-5 backdrop-blur-md">
+                  <EmotionalText
+                    title={artworks[0].title}
+                    message={artworks[0].message}
+                    textSettings={artworks[0].textSettings}
+                    compact
+                    replayKey={eyesRevealKey}
+                  />
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"

@@ -467,9 +467,14 @@ export function AdminDashboard({
                   <span className="font-mono-ascii text-[11px] uppercase tracking-[0.2em] text-violet-300">
                     Creative Control Room
                   </span>
-                  <h1 className="mt-1 font-display text-2xl sm:text-3xl font-semibold text-white">
+                  <div className="font-display text-2xl sm:text-3xl font-semibold text-white">
                     Welcome back to {settings.studioName}
-                  </h1>
+                  </div>
+                  {settings.screenMessage && settings.screenMessage.trim() && (
+                    <div className="mt-3 rounded-xl border border-pink-200/20 bg-pink-500/[0.06] px-4 py-3 text-sm font-cormorant italic text-lg text-pink-100 whitespace-pre-wrap">
+                      {settings.screenMessage}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -755,6 +760,24 @@ export function AdminDashboard({
                     onChange={(e) => setSettings((s) => ({ ...s, tagline: e.target.value }))}
                     className="w-full rounded-xl border border-white/12 bg-black/50 px-3.5 py-2.5 text-sm text-white focus:border-violet-400/70 focus:outline-none"
                   />
+                </div>
+
+                <div>
+                  <label className="mb-1 block font-mono-ascii text-[10px] uppercase tracking-widest text-pink-200/90">
+                    On-Screen Message (Visible in Admin & User Portal)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={settings.screenMessage || ''}
+                    onChange={(e) =>
+                      setSettings((s) => ({ ...s, screenMessage: e.target.value }))
+                    }
+                    placeholder="Write any special message to show on screen in both Admin & User portals..."
+                    className="w-full rounded-xl border border-pink-200/25 bg-black/55 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-pink-300/60 focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    Click <strong className="text-zinc-300">Save Settings</strong> below to display this text immediately on both screens.
+                  </p>
                 </div>
 
                 <div>

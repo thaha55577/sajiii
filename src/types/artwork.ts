@@ -137,6 +137,8 @@ export interface StudioSettings {
   defaultShowOriginal?: boolean;
   allowDownloadInUserPortal?: boolean;
   watermarkText?: string;
+  /** Optional custom message displayed visibly on both Admin & User screens */
+  screenMessage?: string;
   backgroundAudioUrl?: string;
   backgroundAudioName?: string;
   backgroundAudioEnabled?: boolean;
